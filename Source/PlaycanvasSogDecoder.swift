@@ -22,22 +22,30 @@ import ImageIO
 import Compression
 import simd
 
-// MARK: - Errors
 
-public enum SOGError: Error, LocalizedError {
+
+
+
+public enum SogError: Error, LocalizedError
+{
 	case unsupportedVersion(Int)
+	case invalidHeader(String)
 	case invalidMeta(String)
 	case missingFile(String)
 	case invalidZip(String)
 	case unsupportedZip(String)
 	case imageDecodeFailed(String, String)
+	case unsupportedSphericalHarmonicCount(String)
+	case corruptedData(String)
 	case dimensionMismatch(String)
 	case invalidQuaternionMode(index: Int, value: UInt8)
 	case invalidLabel(index: Int, label: Int, paletteCount: Int)
 	case unrecognizedInput(String)
 	
-	public var errorDescription: String? {
-		switch self {
+	public var errorDescription: String? 
+	{
+		switch self 
+		{
 			case .unsupportedVersion(let v): return "Unsupported SOG version \(v) (this decoder handles version 2)."
 			case .invalidMeta(let s): return "Invalid meta.json: \(s)"
 			case .missingFile(let s): return "Missing file: \(s)"
@@ -48,6 +56,9 @@ public enum SOGError: Error, LocalizedError {
 			case .invalidQuaternionMode(let i, let v): return "Invalid quaternion mode byte \(v) at gaussian \(i) (expected 252...255)."
 			case .invalidLabel(let i, let l, let c): return "SH label \(l) at gaussian \(i) is out of range (palette size \(c))."
 			case .unrecognizedInput(let s): return "Unrecognized input: \(s)"
+			case .invalidHeader(let message):	return "Invalid Header: \(message)"
+			case .corruptedData(let message):	return "Corrupted Data: \(message)"
+			case .unsupportedSphericalHarmonicCount(let message):	return "unsupportedSphericalHarmonicCount \(message)"
 		}
 	}
 }
@@ -160,7 +171,8 @@ public protocol SOGImageDecoder {
 /// with alpha < 255 cannot be recovered exactly. Such cases are flagged via
 /// `RGBA8Image.hadLossyPremultipliedAlpha` and surfaced in `SOGScene.warnings`. If you hit this,
 /// supply your own `SOGImageDecoder` backed by libwebp (WebPDecodeRGBA), which is always exact.
-public struct ImageIOWebPDecoder: SOGImageDecoder {
+public struct ImageIOWebPDecoder: SOGImageDecoder 
+{
 	public init() {}
 	
 	private enum Ch { case r, g, b, a, x }
@@ -170,16 +182,16 @@ public struct ImageIOWebPDecoder: SOGImageDecoder {
 		guard let src = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary),
 			  CGImageSourceGetCount(src) > 0,
 			  let cg = CGImageSourceCreateImageAtIndex(src, 0, opts as CFDictionary) else {
-			throw SOGError.imageDecodeFailed(name, "ImageIO could not decode the image (is WebP supported on this OS?)")
+			throw SogError.imageDecodeFailed(name, "ImageIO could not decode the image (is WebP supported on this OS?)")
 		}
 		guard cg.bitsPerComponent == 8, cg.bitsPerPixel == 32 || cg.bitsPerPixel == 24 else {
-			throw SOGError.imageDecodeFailed(name, "expected 8-bit RGB(A), got \(cg.bitsPerComponent) bpc / \(cg.bitsPerPixel) bpp")
+			throw SogError.imageDecodeFailed(name, "expected 8-bit RGB(A), got \(cg.bitsPerComponent) bpc / \(cg.bitsPerPixel) bpp")
 		}
 		if let model = cg.colorSpace?.model, model != .rgb {
-			throw SOGError.imageDecodeFailed(name, "expected an RGB image")
+			throw SogError.imageDecodeFailed(name, "expected an RGB image")
 		}
 		guard let provider = cg.dataProvider, let cfData = provider.data else {
-			throw SOGError.imageDecodeFailed(name, "no pixel data")
+			throw SogError.imageDecodeFailed(name, "no pixel data")
 		}
 		
 		let bytes = cfData as Data
@@ -187,7 +199,7 @@ public struct ImageIOWebPDecoder: SOGImageDecoder {
 		let bytesPerRow = cg.bytesPerRow
 		let bytesPerPixel = cg.bitsPerPixel / 8
 		guard bytes.count >= bytesPerRow * (height - 1) + width * bytesPerPixel else {
-			throw SOGError.imageDecodeFailed(name, "pixel buffer is smaller than expected")
+			throw SogError.imageDecodeFailed(name, "pixel buffer is smaller than expected")
 		}
 		
 		// Work out the in-memory channel order.
@@ -206,14 +218,14 @@ public struct ImageIOWebPDecoder: SOGImageDecoder {
 				case .noneSkipFirst:       order = [.x, .r, .g, .b]
 				case .noneSkipLast, .none: order = [.r, .g, .b, .x]
 				default:
-					throw SOGError.imageDecodeFailed(name, "unsupported alpha layout")
+					throw SogError.imageDecodeFailed(name, "unsupported alpha layout")
 			}
 			if little { order.reverse() }   // 32-bit little-endian words reverse the byte order
 		}
 		guard let rOff = order.firstIndex(of: .r),
 			  let gOff = order.firstIndex(of: .g),
 			  let bOff = order.firstIndex(of: .b) else {
-			throw SOGError.imageDecodeFailed(name, "could not locate colour channels")
+			throw SogError.imageDecodeFailed(name, "could not locate colour channels")
 		}
 		let aOff = order.firstIndex(of: .a)
 		
@@ -264,7 +276,7 @@ public struct SOGDirectoryProvider: SOGResourceProvider {
 	public func data(named name: String) throws -> Data {
 		let url = directory.appendingPathComponent(name)
 		guard let d = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-			throw SOGError.missingFile(name)
+			throw SogError.missingFile(name)
 		}
 		return d
 	}
@@ -288,18 +300,18 @@ public struct SOGZipProvider: SOGResourceProvider {
 	}
 	
 	private func u16(_ o: Int) throws -> Int {
-		guard o >= 0, o + 2 <= data.count else { throw SOGError.invalidZip("truncated") }
+		guard o >= 0, o + 2 <= data.count else { throw SogError.invalidZip("truncated") }
 		return Int(data[o]) | (Int(data[o + 1]) << 8)
 	}
 	
 	private func u32(_ o: Int) throws -> Int {
-		guard o >= 0, o + 4 <= data.count else { throw SOGError.invalidZip("truncated") }
+		guard o >= 0, o + 4 <= data.count else { throw SogError.invalidZip("truncated") }
 		return Int(data[o]) | (Int(data[o + 1]) << 8) | (Int(data[o + 2]) << 16) | (Int(data[o + 3]) << 24)
 	}
 	
 	private mutating func parseCentralDirectory() throws {
 		// Locate End Of Central Directory record (signature 0x06054b50), scanning backwards.
-		guard data.count >= 22 else { throw SOGError.invalidZip("file too small") }
+		guard data.count >= 22 else { throw SogError.invalidZip("file too small") }
 		var eocd = -1
 		var i = data.count - 22
 		let lowest = max(0, data.count - 22 - 65_535)
@@ -307,17 +319,17 @@ public struct SOGZipProvider: SOGResourceProvider {
 			if try u32(i) == 0x0605_4b50 { eocd = i; break }
 			i -= 1
 		}
-		guard eocd >= 0 else { throw SOGError.invalidZip("end of central directory not found") }
+		guard eocd >= 0 else { throw SogError.invalidZip("end of central directory not found") }
 		
 		let total = try u16(eocd + 10)
 		let cdOffset = try u32(eocd + 16)
 		if total == 0xFFFF || cdOffset == 0xFFFF_FFFF {
-			throw SOGError.unsupportedZip("ZIP64")
+			throw SogError.unsupportedZip("ZIP64")
 		}
 		
 		var p = cdOffset
 		for _ in 0..<total {
-			guard try u32(p) == 0x0201_4b50 else { throw SOGError.invalidZip("bad central directory entry") }
+			guard try u32(p) == 0x0201_4b50 else { throw SogError.invalidZip("bad central directory entry") }
 			let flags = try u16(p + 8)
 			let method = UInt16(try u16(p + 10))
 			let csize = try u32(p + 20)
@@ -326,10 +338,10 @@ public struct SOGZipProvider: SOGResourceProvider {
 			let extraLen = try u16(p + 30)
 			let commentLen = try u16(p + 32)
 			let localOffset = try u32(p + 42)
-			guard p + 46 + nameLen <= data.count else { throw SOGError.invalidZip("truncated name") }
-			if flags & 1 != 0 { throw SOGError.unsupportedZip("encrypted entries") }
+			guard p + 46 + nameLen <= data.count else { throw SogError.invalidZip("truncated name") }
+			if flags & 1 != 0 { throw SogError.unsupportedZip("encrypted entries") }
 			if csize == 0xFFFF_FFFF || usize == 0xFFFF_FFFF || localOffset == 0xFFFF_FFFF {
-				throw SOGError.unsupportedZip("ZIP64")
+				throw SogError.unsupportedZip("ZIP64")
 			}
 			let nameBytes = data.subdata(in: (p + 46)..<(p + 46 + nameLen))
 			let name = String(decoding: nameBytes, as: UTF8.self)
@@ -344,15 +356,15 @@ public struct SOGZipProvider: SOGResourceProvider {
 	public func data(named name: String) throws -> Data {
 		// Spec says files live at the archive root; also tolerate a single wrapping folder.
 		let entry = entries[name] ?? entries.first(where: { $0.key.hasSuffix("/" + name) })?.value
-		guard let e = entry else { throw SOGError.missingFile(name) }
+		guard let e = entry else { throw SogError.missingFile(name) }
 		
 		let lh = e.localHeaderOffset
-		guard try u32(lh) == 0x0403_4b50 else { throw SOGError.invalidZip("bad local header for \(name)") }
+		guard try u32(lh) == 0x0403_4b50 else { throw SogError.invalidZip("bad local header for \(name)") }
 		let nameLen = try u16(lh + 26)
 		let extraLen = try u16(lh + 28)
 		let start = lh + 30 + nameLen + extraLen
 		let end = start + e.compressedSize
-		guard end <= data.count else { throw SOGError.invalidZip("entry \(name) exceeds archive size") }
+		guard end <= data.count else { throw SogError.invalidZip("entry \(name) exceeds archive size") }
 		let payload = data.subdata(in: start..<end)
 		
 		switch e.method {
@@ -361,7 +373,7 @@ public struct SOGZipProvider: SOGResourceProvider {
 			case 8:
 				return try SOGZipProvider.inflate(payload, expectedSize: e.uncompressedSize, name: name)
 			default:
-				throw SOGError.unsupportedZip("compression method \(e.method) in \(name)")
+				throw SogError.unsupportedZip("compression method \(e.method) in \(name)")
 		}
 	}
 	
@@ -377,7 +389,7 @@ public struct SOGZipProvider: SOGResourceProvider {
 			}
 		}
 		guard written == expectedSize else {
-			throw SOGError.invalidZip("inflate of \(name) produced \(written) bytes, expected \(expectedSize)")
+			throw SogError.invalidZip("inflate of \(name) produced \(written) bytes, expected \(expectedSize)")
 		}
 		return dst
 	}
@@ -392,7 +404,7 @@ public enum SOGDecoder {
 							  imageDecoder: SOGImageDecoder = ImageIOWebPDecoder()) throws -> SOGScene {
 		var isDir: ObjCBool = false
 		guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
-			throw SOGError.unrecognizedInput("\(url.path) does not exist")
+			throw SogError.unrecognizedInput("\(url.path) does not exist")
 		}
 		
 		if isDir.boolValue {
@@ -415,7 +427,7 @@ public enum SOGDecoder {
 	public static func decode(archive: Data,
 							  imageDecoder: SOGImageDecoder = ImageIOWebPDecoder()) throws -> SOGScene {
 		guard archive.count >= 4, archive[archive.startIndex] == 0x50, archive[archive.startIndex + 1] == 0x4B else {
-			throw SOGError.unrecognizedInput("not a ZIP archive (expected a directory, meta.json or .sog file)")
+			throw SogError.unrecognizedInput("not a ZIP archive (expected a directory, meta.json or .sog file)")
 		}
 		let zip = try SOGZipProvider(archive: archive)
 		return try decode(metaData: zip.data(named: "meta.json"), provider: zip, imageDecoder: imageDecoder)
@@ -429,23 +441,23 @@ public enum SOGDecoder {
 		do {
 			meta = try JSONDecoder().decode(SOGMeta.self, from: metaData)
 		} catch {
-			throw SOGError.invalidMeta("\(error)")
+			throw SogError.invalidMeta("\(error)")
 		}
-		guard meta.version == 2 else { throw SOGError.unsupportedVersion(meta.version) }
+		guard meta.version == 2 else { throw SogError.unsupportedVersion(meta.version) }
 		
 		// ---- Validate meta ----
-		guard meta.means.files.count == 2 else { throw SOGError.invalidMeta("means.files must have 2 entries") }
+		guard meta.means.files.count == 2 else { throw SogError.invalidMeta("means.files must have 2 entries") }
 		guard meta.means.mins.count == 3, meta.means.maxs.count == 3 else {
-			throw SOGError.invalidMeta("means.mins/maxs must have 3 entries")
+			throw SogError.invalidMeta("means.mins/maxs must have 3 entries")
 		}
 		guard meta.scales.files.count == 1, meta.quats.files.count == 1, meta.sh0.files.count == 1 else {
-			throw SOGError.invalidMeta("scales/quats/sh0 must each list exactly 1 file")
+			throw SogError.invalidMeta("scales/quats/sh0 must each list exactly 1 file")
 		}
 		guard meta.scales.codebook.count >= 256, meta.sh0.codebook.count >= 256 else {
-			throw SOGError.invalidMeta("codebooks must have 256 entries")
+			throw SogError.invalidMeta("codebooks must have 256 entries")
 		}
 		let count = meta.count
-		guard count >= 0 else { throw SOGError.invalidMeta("negative count") }
+		guard count >= 0 else { throw SogError.invalidMeta("negative count") }
 		
 		// ---- Load images ----
 		var warnings: [String] = []
@@ -468,11 +480,11 @@ public enum SOGDecoder {
 		for (n, img) in [(meta.means.files[1], meansU), (meta.scales.files[0], scalesImg),
 						 (meta.quats.files[0], quatsImg), (meta.sh0.files[0], sh0Img)] {
 			guard img.width == W, img.height == H else {
-				throw SOGError.dimensionMismatch("\(n) is \(img.width)x\(img.height), expected \(W)x\(H)")
+				throw SogError.dimensionMismatch("\(n) is \(img.width)x\(img.height), expected \(W)x\(H)")
 			}
 		}
 		guard count <= W * H else {
-			throw SOGError.invalidMeta("count \(count) exceeds image capacity \(W)x\(H)")
+			throw SogError.invalidMeta("count \(count) exceeds image capacity \(W)x\(H)")
 		}
 		
 		// Pixel index == gaussian index (row-major, same layout for all per-gaussian images).
@@ -505,7 +517,7 @@ public enum SOGDecoder {
 			let o = i * 4
 			let modeByte = quatsImg.pixels[o + 3]
 			guard (252...255).contains(modeByte) else {
-				throw SOGError.invalidQuaternionMode(index: i, value: modeByte)
+				throw SogError.invalidQuaternionMode(index: i, value: modeByte)
 			}
 			let a = toComp(quatsImg.pixels[o])
 			let b = toComp(quatsImg.pixels[o + 1])
@@ -545,21 +557,21 @@ public enum SOGDecoder {
 		// ---- Higher-order SH (§3.5, optional) ----
 		var sh: SOGSphericalHarmonics? = nil
 		if let shN = meta.shN {
-			guard shN.files.count == 2 else { throw SOGError.invalidMeta("shN.files must have 2 entries") }
-			guard (1...3).contains(shN.bands) else { throw SOGError.invalidMeta("shN.bands must be 1...3") }
-			guard (1...65_536).contains(shN.count) else { throw SOGError.invalidMeta("shN.count must be 1...65536") }
-			guard shN.codebook.count >= 256 else { throw SOGError.invalidMeta("shN.codebook must have 256 entries") }
+			guard shN.files.count == 2 else { throw SogError.invalidMeta("shN.files must have 2 entries") }
+			guard (1...3).contains(shN.bands) else { throw SogError.invalidMeta("shN.bands must be 1...3") }
+			guard (1...65_536).contains(shN.count) else { throw SogError.invalidMeta("shN.count must be 1...65536") }
+			guard shN.codebook.count >= 256 else { throw SogError.invalidMeta("shN.codebook must have 256 entries") }
 			
 			let centroids = try load(shN.files[0])
 			let labelsImg = try load(shN.files[1])
 			guard labelsImg.width == W, labelsImg.height == H else {
-				throw SOGError.dimensionMismatch("\(shN.files[1]) is \(labelsImg.width)x\(labelsImg.height), expected \(W)x\(H)")
+				throw SogError.dimensionMismatch("\(shN.files[1]) is \(labelsImg.width)x\(labelsImg.height), expected \(W)x\(H)")
 			}
 			
 			let coeffs = [3, 8, 15][shN.bands - 1]
 			let neededRows = (shN.count + 63) / 64
 			guard centroids.width >= 64 * coeffs, centroids.height >= neededRows else {
-				throw SOGError.dimensionMismatch("\(shN.files[0]) is \(centroids.width)x\(centroids.height), need at least \(64 * coeffs)x\(neededRows)")
+				throw SogError.dimensionMismatch("\(shN.files[0]) is \(centroids.width)x\(centroids.height), need at least \(64 * coeffs)x\(neededRows)")
 			}
 			
 			var palette = [Float](repeating: 0, count: shN.count * coeffs * 3)
@@ -580,7 +592,7 @@ public enum SOGDecoder {
 				let o = i * 4
 				let label = Int(labelsImg.pixels[o]) | (Int(labelsImg.pixels[o + 1]) << 8)
 				guard label < shN.count else {
-					throw SOGError.invalidLabel(index: i, label: label, paletteCount: shN.count)
+					throw SogError.invalidLabel(index: i, label: label, paletteCount: shN.count)
 				}
 				labels.append(UInt16(label))
 			}

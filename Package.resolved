@@ -1,0 +1,33 @@
+{
+  "originHash" : "d8310c516e181cba321d992c40fd7327407c47b6b9b6c67d5c6c75d1c7073fa4",
+  "pins" : [
+    {
+      "identity" : "appleplatformpolyfill.swiftpackage",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/NewChromantics/ApplePlatformPolyfill.SwiftPackage",
+      "state" : {
+        "branch" : "main",
+        "revision" : "9feac664e9ff95df228582310ac69ae93a98bc21"
+      }
+    },
+    {
+      "identity" : "coregraphicsextensions.swiftpackage",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/NewChromantics/CoreGraphicsExtensions.SwiftPackage",
+      "state" : {
+        "branch" : "main",
+        "revision" : "97891eecf14911c464cbe2d2b1cdceb239ae6d54"
+      }
+    },
+    {
+      "identity" : "popcommon.swiftpackage",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/NewChromantics/PopCommon.SwiftPackage",
+      "state" : {
+        "branch" : "main",
+        "revision" : "b1e328b732cdfa3659e910ba2cdc40f4cb3c5d10"
+      }
+    }
+  ],
+  "version" : 3
+}
