@@ -24,18 +24,12 @@ let package = Package(
 	],
 	
 	dependencies: [
-		.package(url: "https://github.com/NewChromantics/ApplePlatformPolyfill.SwiftPackage", branch: "main"),
-		.package(url: "https://github.com/NewChromantics/PopCommon.SwiftPackage", branch: "main")
 	],
 	
 	targets: [
 
 		.target(
-			name: "PopSog",
-			dependencies: [
-				.product(name: "ApplePlatformPolyfill", package: "ApplePlatformPolyfill.SwiftPackage"),
-				.product(name: "PopCommon", package: "PopCommon.SwiftPackage")
-			]
+			name: "PopSog"
 		)
 	]
 )
