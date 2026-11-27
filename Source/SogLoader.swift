@@ -32,60 +32,23 @@ public func ParseSog(url: URL) async throws -> SplatData
 		return try parseSOGWebP(url: url)
 	}
 	
-	// Parse header for binary format
-	guard data.count >= 32 else
-	{
-		throw SogError.invalidHeader("file too small - need at least 32 bytes for header")
-	}
-	
-	// Check magic number "SOG\0"
-	let magicBytes = data.prefix(4)
-	let expectedMagic = Data([0x53, 0x4F, 0x47, 0x00]) // "SOG\0"
-	
-	// Debug: print actual bytes
-	let magicHex = magicBytes.map { String(format: "%02X", $0) }.joined(separator: " ")
-	let magicString = String(data: magicBytes, encoding: .utf8) ?? "(non-UTF8)"
-	print("GaussianSplatLoader: Magic bytes: \(magicHex) (\(magicString))")
-	
-	guard magicBytes == expectedMagic else
-	{
-		throw SogError.invalidHeader("invalid magic number - expected 'SOG\\0' (53 4F 47 00)")
-	}
-	
-	// Read header fields
-	let version = data.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt32.self) }
-	let splatCount = Int(data.withUnsafeBytes { $0.load(fromByteOffset: 8, as: UInt32.self) })
-	let shBandCount = Int(data.withUnsafeBytes { $0.load(fromByteOffset: 12, as: UInt32.self) })
-	
-	print("GaussianSplatLoader: SOG version \(version), \(splatCount) splats, SH band count \(shBandCount)")
-	
-	let shBandCoefficients = [1, 4, 9, 16]
-	
-	guard shBandCount >= 0 && shBandCount < shBandCoefficients.count else
-	{
-		throw SogError.unsupportedSphericalHarmonicCount("\(shBandCount) spherical harmonics shBandCount out of range, expected 0..\(shBandCoefficients.count-1))")
-	}
-	
-	// Calculate expected data size
-	let shCoefficientsPerChannel = shBandCoefficients[shBandCount] // degree 0: 1, degree 1: 4, degree 2: 9, degree 3: 16
-	let sphericalHarmonicsFloats = shCoefficientsPerChannel * 3 // RGB channels
-	let floatsPerSplat = 11 + sphericalHarmonicsFloats // position(3) + scale(3) + rotation(4) + opacity(1) + SH
-	let expectedDataSize = 32 + (splatCount * floatsPerSplat * MemoryLayout<Float>.size)
-	
-	print("GaussianSplatLoader: expected \(expectedDataSize) bytes, got \(data.count) bytes")
-	
+	let header = try SogHeader(from: data)
+	let sphericalHarmonicFloatsPerVertex = try header.sphericalHarmonicFloatsPerVertex
+	let floatsPerSplat = SplatData.fixedFloatsPerSplat + sphericalHarmonicFloatsPerVertex
+	let splatCount = Int(header.splatCount)
+	let expectedDataSize = SogHeader.headerSize + (splatCount * floatsPerSplat * MemoryLayout<Float>.size)
+
 	guard data.count >= expectedDataSize else
 	{
 		throw SogError.corruptedData("Not enough data x\(data.count) for expected x\(expectedDataSize)") 
 	}
 	
-	// Extract interleaved float data
+	//	extract interleaved float data
 	var interleaved = [Float](repeating: 0, count: splatCount * floatsPerSplat)
-	let dataOffset = 32
 	data.withUnsafeBytes
 	{
 		(buffer: UnsafeRawBufferPointer) in
-		let floatBuffer = buffer.baseAddress!.advanced(by: dataOffset).assumingMemoryBound(to: Float.self)
+		let floatBuffer = buffer.baseAddress!.advanced(by: SogHeader.headerSize).assumingMemoryBound(to: Float.self)
 		interleaved.withUnsafeMutableBufferPointer
 		{
 			dest in
@@ -93,10 +56,7 @@ public func ParseSog(url: URL) async throws -> SplatData
 		}
 	}
 	
-	return SplatData(count: splatCount,
-					 floatsPerSplat: floatsPerSplat,
-					 sphericalHarmonicsFloats: sphericalHarmonicsFloats,
-					 interleaved: interleaved)
+	return SplatData(sphericalHarmonicsFloats: sphericalHarmonicFloatsPerVertex,interleaved: interleaved)
 }
 
 // Parse SOG files in WebP format (ZIP archive) using the PlayCanvas spec-compliant decoder
@@ -181,8 +141,5 @@ func parseSOGWebP(url: URL) throws -> SplatData
 		}
 	}
 	
-	return SplatData(count: scene.count,
-					 floatsPerSplat: floatsPerSplat,
-					 sphericalHarmonicsFloats: shFloats,
-					 interleaved: interleaved)
+	return SplatData( sphericalHarmonicsFloats: shFloats, interleaved: interleaved)
 	}
