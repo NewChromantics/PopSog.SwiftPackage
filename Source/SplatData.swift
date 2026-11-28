@@ -90,5 +90,8 @@ public struct SplatData : Sendable
 	//	- opacity1
 	//	- spherical harmonic floats X
 	public var interleaved: [Float]
+	public var opacityIsLogit : Bool
+	public var scaleisLogarithmic : Bool
+	public var diffuseColourGammaSpace : Bool
 }
 

@@ -18,7 +18,7 @@ import Foundation
 //    - Data: Per splat - position(3) + scale(3) + rotation(4) + opacity(1) + SH coefficients
 //
 // 2. ZIP archive containing WebP images (parsed using SOGWebPParser)
-public func ParseSog(url: URL) async throws -> SplatData
+public func ParseSog(url: URL,onAsyncLoadUpdateState:@escaping @MainActor (String)->Void) async throws -> SplatData
 {
 	let data = try Data(contentsOf: url)
 	
@@ -29,7 +29,7 @@ public func ParseSog(url: URL) async throws -> SplatData
 	if data.count >= 2 && data.prefix(2) == pkSignature
 	{
 		print("GaussianSplatLoader: detected ZIP archive (WebP-based SOG format)")
-		return try parseSOGWebP(url: url)
+		return try await parseSOGWebP(url: url,onAsyncLoadUpdateState:onAsyncLoadUpdateState)
 	}
 	
 	let header = try SogHeader(from: data)
@@ -56,13 +56,14 @@ public func ParseSog(url: URL) async throws -> SplatData
 		}
 	}
 	
-	return SplatData(sphericalHarmonicsFloats: sphericalHarmonicFloatsPerVertex,interleaved: interleaved)
+	return SplatData(sphericalHarmonicsFloats: sphericalHarmonicFloatsPerVertex,interleaved: interleaved, opacityIsLogit: true, scaleisLogarithmic: true, diffuseColourGammaSpace: false)
 }
 
 // Parse SOG files in WebP format (ZIP archive) using the PlayCanvas spec-compliant decoder
-func parseSOGWebP(url: URL) throws -> SplatData
+func parseSOGWebP(url: URL,onAsyncLoadUpdateState:@escaping @MainActor (String)->Void) async throws -> SplatData
 {
 	// Use the spec-compliant PlayCanvas SOG decoder
+	await onAsyncLoadUpdateState("Decode sog scene")
 	let scene = try SOGDecoder.decode(contentsOf: url)
 	
 	// Log any warnings from the decoder
@@ -88,36 +89,38 @@ func parseSOGWebP(url: URL) throws -> SplatData
 	let floatsPerSplat = 11 + shFloats
 	
 	var interleaved: [Float] = []
+	await onAsyncLoadUpdateState("Allocating floats")
 	interleaved.reserveCapacity(scene.count * floatsPerSplat)
 	
 	for i in 0..<scene.count
 	{
-		// Position
+		if i % 1000 == 0
+		{
+			let percent = ( Float(i) / Float(scene.count) ) * 100.0
+			await onAsyncLoadUpdateState("Writing interleaved splat #\(i) \(Int(percent))%")
+		}
+		
 		let pos = scene.positions[i]
 		interleaved.append(pos.x)
 		interleaved.append(pos.y)
 		interleaved.append(pos.z)
 		
-		// Scale (already exp()'d by the decoder, need to convert back to log for RealityKit's exponential activation)
 		let scale = scene.scales[i]
-		interleaved.append(log(scale.x))
-		interleaved.append(log(scale.y))
-		interleaved.append(log(scale.z))
+		interleaved.append(scale.x)
+		interleaved.append(scale.y)
+		interleaved.append(scale.z)
 		
-		// Rotation (quaternion)
-		// SOG stores as [w, x, y, z] (lane 0 = w)
-		// RealityKit expects [r, x, y, z] where r = w
 		let rot = scene.rotations[i]
 		interleaved.append(rot[0]) // w (real part)
 		interleaved.append(rot[1]) // x
 		interleaved.append(rot[2]) // y
 		interleaved.append(rot[3]) // z
 		
-		// Opacity (already in [0, 1], need to convert to logit for RealityKit's sigmoid activation)
 		let opacity = scene.opacities[i]
-		let clampedOpacity = min(max(opacity, 0.001), 0.999) // Avoid infinities
-		let logit = log(clampedOpacity / (1.0 - clampedOpacity))
-		interleaved.append(logit)
+		//let clampedOpacity = min(max(opacity, 0.001), 0.999) // Avoid infinities
+		//let logit = log(clampedOpacity / (1.0 - clampedOpacity))
+		//interleaved.append(logit)
+		interleaved.append(opacity)
 		
 		// SH0 colors (DC component)
 		// SOG provides these as gamma-space colors: 0.5 + dc * SH_C0
@@ -141,5 +144,5 @@ func parseSOGWebP(url: URL) throws -> SplatData
 		}
 	}
 	
-	return SplatData( sphericalHarmonicsFloats: shFloats, interleaved: interleaved)
-	}
+	return SplatData( sphericalHarmonicsFloats: shFloats, interleaved: interleaved, opacityIsLogit: false, scaleisLogarithmic: false, diffuseColourGammaSpace:true)
+}
