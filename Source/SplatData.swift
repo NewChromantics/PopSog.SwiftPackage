@@ -75,12 +75,9 @@ struct SogHeader
 
 public struct SplatData : Sendable
 {
-	public static var fixedFloatsPerSplat : Int
-	{
-		3 + 3 + 4 + 1
-	}
+	public var vertexMap : SogVertexMap
 	public var count: Int						{	interleaved.count / floatsPerSplat	}
-	public var floatsPerSplat: Int				{	Self.fixedFloatsPerSplat + sphericalHarmonicsFloats	}
+	public var floatsPerSplat: Int				{	Int(vertexMap.floatsPerVertex)	}
 	public var sphericalHarmonicsFloats: Int
 	
 	//	fixed layout
